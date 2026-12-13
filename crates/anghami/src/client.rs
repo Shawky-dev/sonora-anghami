@@ -4,7 +4,7 @@
 //! (the official SDK) replaces this file and leaves the mapping in `api.rs` alone.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail};
 use music::UserProfile;
@@ -12,7 +12,7 @@ use reqwest::header::CONTENT_TYPE;
 use serde_json::Value;
 use tokio::sync::RwLock;
 
-use crate::auth::Credentials;
+use crate::auth::{self, Credentials};
 use crate::cipher::{self, Direction};
 
 const GATEWAY: &str = "https://coussa.anghami.com";
@@ -30,6 +30,9 @@ const FREE_LEVEL: &str = "64";
 /// The web player's audio engine and app versions, which `download` reports.
 const ENGINE: &str = "1.4.282";
 const WEB_VERSION: &str = "0.13.20";
+/// How long a session is used before it is renewed, the web player's own interval. Anghami
+/// ends idle sessions, so an app left open for a day would otherwise stop answering.
+const RENEW_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// A signed-in Anghami session. Cheap to clone; every clone shares the session.
 #[derive(Clone)]
@@ -61,6 +64,8 @@ struct Session {
     /// The `HQ` level `download` asks for: the account's pick on a paid plan, 64 otherwise.
     level: String,
     profile: UserProfile,
+    /// When `authenticate` handed this out.
+    signed: Instant,
 }
 
 /// Whether a plain call carries the session. `GETsongdata` refuses a signed call (error 90) and
@@ -109,7 +114,7 @@ impl AnghamiClient {
     /// fingerprint it belongs to.
     pub(crate) async fn credentials(&self) -> Credentials {
         Credentials {
-            session: self.inner.session.read().await.sid.clone(),
+            session: self.session().await.sid,
             fingerprint: self.inner.transport.fingerprint.clone(),
         }
     }
@@ -122,11 +127,43 @@ impl AnghamiClient {
 
     /// The `HQ` level songs are fetched at, which tells two kept copies of one song apart.
     pub(crate) async fn level(&self) -> String {
-        self.inner.session.read().await.level.clone()
+        self.session().await.level
     }
 
     pub(crate) async fn profile(&self) -> UserProfile {
-        self.inner.session.read().await.profile.clone()
+        self.session().await.profile
+    }
+
+    /// The current session, renewed first once it is [`RENEW_AFTER`] old. A renewal that fails
+    /// keeps the old session for another round rather than failing the call.
+    async fn session(&self) -> Session {
+        {
+            let session = self.inner.session.read().await;
+            if session.signed.elapsed() < RENEW_AFTER {
+                return session.clone();
+            }
+        }
+        let mut session = self.inner.session.write().await;
+        if session.signed.elapsed() >= RENEW_AFTER {
+            match self.inner.transport.authenticate(&session.sid).await {
+                Ok(renewed) => {
+                    *session = renewed;
+                    let credentials = Credentials {
+                        session: session.sid.clone(),
+                        fingerprint: self.inner.transport.fingerprint.clone(),
+                    };
+                    if let Err(error) = auth::store(&credentials) {
+                        log::warn!("anghami: cannot store the renewed session: {error:#}");
+                    }
+                    log::debug!("anghami: renewed the session");
+                }
+                Err(error) => {
+                    log::warn!("anghami: cannot renew the session: {error:#}");
+                    session.signed = Instant::now();
+                }
+            }
+        }
+        session.clone()
     }
 
     /// A plain `gateway.php?type=kind` call.
@@ -171,7 +208,7 @@ impl AnghamiClient {
         signed: Signed,
     ) -> Result<Value> {
         let sid = match signed {
-            Signed::Yes => self.inner.session.read().await.sid.clone(),
+            Signed::Yes => self.session().await.sid,
             Signed::No => String::new(),
         };
         let fingerprint = &self.inner.transport.fingerprint;
@@ -210,7 +247,7 @@ impl AnghamiClient {
     /// Anghami's CDN that takes ranged requests. The url carries a token that expires, so a
     /// download that outlives it asks again.
     pub async fn stream_url(&self, song_id: &str) -> Result<String> {
-        let session = self.inner.session.read().await.clone();
+        let session = self.session().await;
         let now = now();
         let ts_ms = now.as_millis() as u64;
         let params = [
@@ -375,6 +412,7 @@ fn session(reply: &Value) -> Result<Session> {
             display_name: name.trim().to_owned(),
             avatar: Some(text("picture")).filter(|url| url.starts_with("http")),
         },
+        signed: Instant::now(),
     })
 }
 

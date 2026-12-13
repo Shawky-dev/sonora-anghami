@@ -131,18 +131,21 @@ pub(crate) fn artist(value: &Value) -> Option<SavedArtist> {
     Some(SavedArtist {
         id: ItemId::provider(id(&value["id"])?),
         name: first(value, &["name", "title"]).unwrap_or_default(),
-        cover: cover_at(&text(&value["ArtistArt"]), LISTED),
+        // search sends `ArtistArt`, the followed artists list `coverArt`
+        cover: first(value, &["ArtistArt", "coverArt"]).and_then(|cover| cover_at(&cover, LISTED)),
         added_at: None,
     })
 }
 
 /// The items of every section of a reply whose `type` (or, in mixed search results,
-/// `generictype`) is `kind`, in page order.
+/// `generictype`) is `kind`, in page order. The songs Anghami suggests adding to a playlist of
+/// the listener's own come as a second song section, marked `suggestionstoadd`, and are left out.
 pub(crate) fn items<'a>(reply: &'a Value, kind: &str) -> Vec<&'a Value> {
     reply["sections"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|section| section.get("suggestionstoadd").is_none())
         .flat_map(|section| {
             let mixed = text(&section["type"]) == "genericitem";
             let typed = text(&section["type"]) == kind;
@@ -256,6 +259,19 @@ mod tests {
     #[test]
     fn skips_an_uploaded_song() {
         assert!(track(&json!({"id": "local:1116849", "title": "x"})).is_none());
+    }
+
+    #[test]
+    fn leaves_out_suggested_songs() {
+        let reply = json!({"sections": [
+            {"type": "song", "data": [{"id": "1"}]},
+            {"type": "song", "suggestionstoadd": 1, "data": [{"id": "2"}]}
+        ]});
+        let songs: Vec<_> = items(&reply, "song")
+            .iter()
+            .map(|item| text(&item["id"]))
+            .collect();
+        assert_eq!(songs, ["1"]);
     }
 
     #[test]

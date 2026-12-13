@@ -23,6 +23,7 @@ The `upstream` remote is `https://github.com/sonorahq/sonora`. The fork's work l
 | `crates/sonora/src/logging.rs` | `anghami=debug` in the `DISK` filter (a changed upstream line, marked by the comment above it) |
 | `crates/views/src/shared/marks.rs` | the `Anghami` variant: slug, icon path, brand colour |
 | `crates/views/src/shared/popups/cookie.rs` | the Anghami `Guide` (Apple's whole-header steps, so no new strings), plus its `guide()` and `named()` entries |
+| `crates/state/src/remote/mod.rs` | a `sonora` User-Agent on the cover download for the system media widget (MPRIS): Anghami's image CDN answers a request with no agent with 403, so the widget, and bars that read `mpris:artUrl`, got no cover. Worth sending upstream |
 | `assets/icons/common/anghami.svg` | an original letter mark, not Anghami's logo |
 
 Not touched, though the original plan listed them:
@@ -36,6 +37,24 @@ When a merge brings a new list or match that names every provider (grep for `dee
 
 Everything else, `ANGHAMI_FORK.md` and `crates/anghami/` included, is fork-only and never
 conflicts.
+
+## What the provider does
+
+- Sign-in from the `appsidsave` and `fingerprint` cookies of play.anghami.com, renewed every hour
+  as the web player does, and stored again whenever it changes.
+- Search (songs, albums, playlists, artists), song, album, artist and playlist pages, share links.
+- Library: liked songs, liked albums, followed artists and the account's playlists, with liking,
+  following, playlist create, rename, delete and song add and remove.
+- Playback through the shared engine: Anghami's own AAC files at the level the plan allows,
+  with expired links renewed partway, played songs kept sealed in the vault (never as plain
+  files), and every play reported to Anghami the way the web player reports it.
+
+Not done: radio, editors' picks, playlist covers and folders, reordering a playlist's songs,
+credits, multiple accounts.
+
+`crates/anghami/API_NOTES.md` records the web API, and `cargo run --example anghami-probe -p
+anghami` (with `ANGHAMI_COOKIES` set to the cookie header) checks it read-only against a real
+account.
 
 ## Updating from upstream
 

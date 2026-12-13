@@ -186,50 +186,89 @@ impl MusicApi for AnghamiClient {
             .collect())
     }
 
-    async fn create_playlist(&self, _name: &str) -> Result<String> {
-        Err(not_yet())
+    async fn create_playlist(&self, name: &str) -> Result<String> {
+        let form = [("type", "PUTplaylist"), ("name", name), ("public", "false")];
+        let reply = self.gateway_post("PUTplaylist", &form).await?;
+        Some(text(&reply["playlist"]["id"]))
+            .filter(|id| !id.is_empty())
+            .context("anghami made the playlist but named no id for it")
     }
 
-    async fn rename_playlist(&self, _playlist_id: &str, _name: &str) -> Result<()> {
-        Err(not_yet())
+    async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<()> {
+        self.edit_playlist(playlist_id, &[("action", "update"), ("newname", name)])
+            .await
     }
 
-    async fn delete_playlist(&self, _playlist_id: &str) -> Result<()> {
-        Err(not_yet())
+    async fn delete_playlist(&self, playlist_id: &str) -> Result<()> {
+        self.edit_playlist(playlist_id, &[("action", "delete")])
+            .await
     }
 
-    async fn remove_playlist_from_library(&self, _playlist_id: &str) -> Result<()> {
-        Err(not_yet())
+    async fn remove_playlist_from_library(&self, playlist_id: &str) -> Result<()> {
+        self.edit_playlist(playlist_id, &[("action", "unsubscribe")])
+            .await
     }
 
-    async fn add_playlist_to_library(&self, _playlist_id: &str) -> Result<()> {
-        Err(not_yet())
+    async fn add_playlist_to_library(&self, playlist_id: &str) -> Result<()> {
+        self.edit_playlist(playlist_id, &[("action", "subscribe")])
+            .await
     }
 
-    async fn add_track_to_playlist(&self, _playlist_id: &str, _track_id: &str) -> Result<()> {
-        Err(not_yet())
+    async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        self.add_tracks_to_playlist(playlist_id, &[track_id.to_owned()])
+            .await
     }
 
-    async fn remove_track_from_playlist(&self, _playlist_id: &str, _track_id: &str) -> Result<()> {
-        Err(not_yet())
+    /// Anghami takes every song of one add in a single call, comma separated.
+    async fn add_tracks_to_playlist(&self, playlist_id: &str, track_ids: &[String]) -> Result<()> {
+        let songs = track_ids.join(",");
+        self.edit_songs(playlist_id, &[("action", "append"), ("songID", &songs)])
+            .await
+    }
+
+    async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        self.edit_songs(playlist_id, &[("action", "delete"), ("songid", track_id)])
+            .await
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
-        // shortcut: liked albums are not read yet, read `GET /liked-albums` if they are wanted
-        Ok(Vec::new())
+        let reply = self.gateway("GETlikedalbums", &[], Signed::Yes).await?;
+        Ok(wire::items(&reply, "album")
+            .into_iter()
+            .filter_map(wire::album)
+            .collect())
     }
 
-    async fn set_album_saved(&self, _album_id: &str, _saved: bool) -> Result<()> {
-        Err(not_yet())
+    async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
+        let action = if saved { "like" } else { "unlike" };
+        let form = [
+            ("type", "LIKEalbum"),
+            ("action", action),
+            ("albumid", album_id),
+        ];
+        self.gateway_post("LIKEalbum", &form).await?;
+        Ok(())
     }
 
     async fn saved_artists(&self) -> Result<Vec<SavedArtist>> {
-        // shortcut: followed artists are not read yet, read `GETfollowArtistList` if wanted
-        Ok(Vec::new())
+        let reply = self
+            .gateway("GETfollowArtistList", &[], Signed::Yes)
+            .await?;
+        Ok(wire::items(&reply, "artist")
+            .into_iter()
+            .filter_map(wire::artist)
+            .collect())
     }
 
-    async fn set_artist_saved(&self, _artist_id: &str, _saved: bool) -> Result<()> {
-        Err(not_yet())
+    async fn set_artist_saved(&self, artist_id: &str, saved: bool) -> Result<()> {
+        let action = if saved { "follow" } else { "unfollow" };
+        let form = [
+            ("type", "followARTIST"),
+            ("action", action),
+            ("artistid", artist_id),
+        ];
+        self.gateway_post("followARTIST", &form).await?;
+        Ok(())
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
@@ -307,6 +346,22 @@ impl MusicApi for AnghamiClient {
 }
 
 impl AnghamiClient {
+    /// An `UPDATEplaylist` call on one playlist: rename, delete, follow or unfollow.
+    async fn edit_playlist(&self, playlist_id: &str, params: &[(&str, &str)]) -> Result<()> {
+        let mut form = vec![("type", "UPDATEplaylist"), ("playlistid", playlist_id)];
+        form.extend_from_slice(params);
+        self.gateway_post("UPDATEplaylist", &form).await?;
+        Ok(())
+    }
+
+    /// A `PUTplaylist` call on the songs of one playlist.
+    async fn edit_songs(&self, playlist_id: &str, params: &[(&str, &str)]) -> Result<()> {
+        let mut form = vec![("type", "PUTplaylist"), ("playlistid", playlist_id)];
+        form.extend_from_slice(params);
+        self.gateway_post("PUTplaylist", &form).await?;
+        Ok(())
+    }
+
     /// One page of search results of `filter` (`song`, `album`, `playlist` or `top`).
     async fn search_for(&self, query: &str, filter: &str) -> Result<Value> {
         self.rest(
@@ -364,9 +419,4 @@ impl AnghamiClient {
         }
         Ok((header, tracks))
     }
-}
-
-/// What a call the provider does not answer yet says.
-fn not_yet() -> anyhow::Error {
-    anyhow::anyhow!("anghami does not offer this in sonora yet")
 }

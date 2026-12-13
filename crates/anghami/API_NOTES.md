@@ -201,3 +201,31 @@ variant), with gzip inside.
 - **Fragility.** The salt, the derivation and the `ae_v` version all live in the web player's
   JavaScript. Anghami can change them in any web release, and then playback and sign-in refresh
   break until the fork is updated. Catalog GETs keep working without the cipher.
+
+## Library writes and the session
+
+All writes are plain `POST gateway.php` form bodies (`angh_type` in the query), as the web player
+sends them:
+
+| What | Form |
+|---|---|
+| create playlist | `type=PUTplaylist&name=…&public=false`: the reply's `playlist.id` is the new id. Creating one with the name of a deleted playlist brings back that id |
+| rename | `type=UPDATEplaylist&playlistid=…&action=update&newname=…` |
+| delete | `type=UPDATEplaylist&playlistid=…&action=delete` |
+| follow / unfollow a playlist | `type=UPDATEplaylist&playlistid=…&action=subscribe\|unsubscribe` (following your own is refused) |
+| add songs | `type=PUTplaylist&playlistid=…&action=append&songID=<id,id,…>` |
+| remove a song | `type=PUTplaylist&playlistid=…&action=delete&songid=…` |
+| like / unlike album | `type=LIKEalbum&action=like\|unlike&albumid=…` |
+| follow / unfollow artist | `type=followARTIST&action=follow\|unfollow&artistid=…` |
+
+Reads: `GETlikedalbums` (albums in `sections[type=album]`) and `GETfollowArtistList` (artists in
+`sections[type=artist]`, picture in `coverArt` rather than `ArtistArt`).
+
+A playlist of the listener's own carries a second `type=song` section of about 20 suggested
+songs, marked `suggestionstoadd`. It is not part of the playlist.
+
+The web player re-runs `authenticate` with `reauthenticate=true` every hour (`reauthInterval`,
+3,600,000 ms) rather than waiting for an error, and the provider does the same.
+
+Covers: `artwork.anghcdn.co` answers 403 to a request with no User-Agent and only serves WebP.
+
