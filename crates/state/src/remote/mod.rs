@@ -371,6 +371,7 @@ async fn artwork(url: &str) -> Result<PathBuf> {
 
     let bytes = music::tls::client()
         .get(url)
+        .header(reqwest::header::USER_AGENT, "sonora") // anghami-fork: its image cdn refuses no agent
         .timeout(COVER_TIMEOUT)
         .send()
         .await
