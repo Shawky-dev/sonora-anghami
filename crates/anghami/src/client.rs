@@ -450,7 +450,25 @@ fn refused(reply: &Value) -> Result<()> {
         Value::String(message) => message.clone(),
         _ => error.to_string(),
     };
-    bail!("anghami refused the call: {message}")
+    Err(Refused(message).into())
+}
+
+/// Anghami answering a call with an error of its own, such as music not offered in the
+/// listener's country, rather than the call failing on the way.
+#[derive(Debug)]
+pub(crate) struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "anghami refused the call: {}", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether Anghami itself refused, under any context added since.
+pub(crate) fn is_refused(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<Refused>())
 }
 
 /// A field as text, whether the gateway sent it as a string or a number.
@@ -473,6 +491,19 @@ fn now() -> std::time::Duration {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A region refusal stays recognisable under the context a call adds, and a failure on the
+    /// way does not pass for one.
+    #[test]
+    fn tells_a_refusal_from_a_failed_call() {
+        let reply = json!({"error": {"message": "not available in your country", "code": 1}});
+        let refusal = refused(&reply)
+            .context("anghami's GETartistprofile failed")
+            .unwrap_err();
+        assert!(is_refused(&refusal));
+        assert!(!is_refused(&anyhow::anyhow!("operation timed out")));
+        assert!(refused(&json!({"status": "ok"})).is_ok());
+    }
 
     #[test]
     fn reads_a_paid_session() {

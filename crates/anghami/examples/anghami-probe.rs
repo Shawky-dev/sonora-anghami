@@ -46,6 +46,13 @@ async fn main() -> Result<()> {
     let albums = client.search_albums("daft punk").await?;
     println!("search albums: {}", albums.len());
     let artists = client.search_artists("daft punk").await?;
+    let wegz = client.search_artists("wegz").await?;
+    println!(
+        "search wegz artists: {:?}",
+        wegz.iter()
+            .map(|a| (&a.name, a.id.as_str()))
+            .collect::<Vec<_>>()
+    );
     println!(
         "search artists: {} (first: {:?})",
         artists.len(),

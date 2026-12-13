@@ -11,7 +11,7 @@ use music::{
 };
 use serde_json::Value;
 
-use crate::client::{AnghamiClient, Signed, text};
+use crate::client::{AnghamiClient, Signed, is_refused, text};
 use crate::wire;
 
 const SHARE: &str = "https://play.anghami.com";
@@ -335,12 +335,26 @@ impl MusicApi for AnghamiClient {
             .collect())
     }
 
-    /// The `artist` filter answers nothing, so artists come from the mixed top results.
+    /// The `artist` filter answers nothing, so artists come from the mixed top results. Search
+    /// also lists artists whose page Anghami refuses in the listener's country, with nothing to
+    /// tell them apart, so each one's page is asked for and the refused ones are left out.
     async fn search_artists(&self, query: &str) -> Result<Vec<SavedArtist>> {
         let reply = self.search_for(query, "top").await?;
-        Ok(wire::items(&reply, "artist")
+        let artists: Vec<SavedArtist> = wire::items(&reply, "artist")
             .into_iter()
             .filter_map(wire::artist)
+            .collect();
+        let pages = futures::future::join_all(
+            artists
+                .iter()
+                .map(|artist| self.artist_page(artist.id.as_str(), "0")),
+        )
+        .await;
+        Ok(artists
+            .into_iter()
+            .zip(pages)
+            .filter(|(_, page)| !page.as_ref().is_err_and(is_refused))
+            .map(|(artist, _)| artist)
             .collect())
     }
 }
