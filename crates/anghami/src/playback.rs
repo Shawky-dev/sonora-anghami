@@ -2,7 +2,8 @@
 //!
 //! Each song is one AAC file in MP4 on Anghami's CDN, in the clear, so the stream takes the bytes
 //! as they come and rodio decodes them. The threads, the queue, the preload and the gapless join
-//! are the engine's. Nothing is kept on disk: Anghami has no vault shelf.
+//! are the engine's. Played songs go to the vault sealed, never as plain files, so a kept copy
+//! plays in Sonora alone.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,23 +11,56 @@ use std::time::Duration;
 use anyhow::Result;
 use async_trait::async_trait;
 use engine::Fetch;
-use music::vault::Recording;
+use music::vault::{Recording, Shelf};
 use music::{Ask, PlaybackFactory, TrackId};
+use reqwest::header::HeaderMap;
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
+use sound::ranged::{self, Address, Resuming};
 use sound::stream::{Plain, Stream};
 
 use crate::client::AnghamiClient;
 
 /// Starts the playback engine for a session.
 pub(crate) fn factory(client: AnghamiClient) -> Arc<dyn PlaybackFactory> {
-    engine::factory(move |_config| Anghami {
+    engine::factory(move |config| Anghami {
         client: client.clone(),
+        shelf: config.vault.as_ref().map(|vault| vault.shelf("anghami")),
     })
 }
 
 struct Anghami {
     client: AnghamiClient,
+    /// Where played songs are kept, sealed, so playing one again needs no download.
+    shelf: Option<Shelf>,
+}
+
+/// Asks for a fresh url once the CDN refuses the one a download holds, as it does once the
+/// url's token expires.
+struct Renewal {
+    client: AnghamiClient,
+    song: String,
+}
+
+#[async_trait]
+impl ranged::Renew for Renewal {
+    async fn url(&self) -> Result<(String, HeaderMap)> {
+        Ok((self.client.stream_url(&self.song).await?, HeaderMap::new()))
+    }
+}
+
+impl Anghami {
+    /// The song from the vault, when it was kept at the level the plan streams at now.
+    async fn recall(&self, id: &str, level: &str) -> Option<Stream> {
+        let kept = self.shelf.as_ref()?.find(id, level).await?;
+        let stream = Stream::pulling(kept.source, Some(kept.length), Plain)
+            .primed()
+            .await
+            .inspect_err(|error| log::warn!("playback: the kept copy of {id} broke: {error:#}"))
+            .ok()?;
+        log::debug!("playback: {id} started from the vault");
+        Some(stream)
+    }
 }
 
 #[async_trait]
@@ -37,23 +71,32 @@ impl Fetch for Anghami {
         "anghami"
     }
 
-    /// Asks for a fresh stream url, at the level the plan allows, and opens it. The url is
-    /// signed for the client's user agent, so the download goes through the same client.
+    fn shelf(&self) -> Option<&Shelf> {
+        self.shelf.as_ref()
+    }
+
+    /// Plays a kept copy, or asks for a fresh stream url at the level the plan allows and opens
+    /// it. The url is signed for the client's user agent, so the download goes through the same
+    /// client, and asks for a new url if the old one is refused partway.
     async fn load(&self, track: &TrackId, _ask: Ask) -> Result<Stream> {
         let id = track.require_provider()?;
+        let level = self.client.level().await;
+        if let Some(stream) = self.recall(id, &level).await {
+            return Ok(stream);
+        }
         let url = self.client.stream_url(id).await?;
-        let response = self
-            .client
-            .http()
-            .get(&url)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(reqwest::Error::without_url)?;
-        let total = response.content_length();
-        Stream::pulling(Recording::through(response), total, Plain)
-            .primed()
-            .await
+        let renewal = Arc::new(Renewal {
+            client: self.client.clone(),
+            song: id.to_owned(),
+        });
+        let address = Address::new("anghami", self.client.http().clone(), url).renewed(renewal);
+        let file = Resuming::open(address).await?;
+        let total = file.total();
+        let body = match &self.shelf {
+            Some(shelf) => shelf.keep(id, &level, || None, file),
+            None => Recording::through(file),
+        };
+        Stream::pulling(body, total, Plain).primed().await
     }
 
     async fn downloaded(&self, stream: &Stream) {

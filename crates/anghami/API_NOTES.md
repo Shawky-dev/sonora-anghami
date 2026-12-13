@@ -182,8 +182,9 @@ variant), with gzip inside.
    with gets **HTTP 403**. So the audio is fetched through the same HTTP client (one `AGENT`
    constant). The expiry was about 2.5 hours ahead. When the CDN refuses the token, call
    `/download` again, the way Deezer re-fetches an expired media URL.
-5. Play reporting: `GET /gateway.php?type=REGISTERwebplay&songid=…&playlistid=…&playsecs=…&playper=…&RetrievalMode=Streamed`
-   (plain, not encrypted). The rest (`playqueue/*`, `now-playing`, `sod/set`, `song-claimer`) is
+5. Play reporting: `GET /gateway.php?type=REGISTERwebplay&songid=…&playlistid=…&playsecs=…&playper=…&localtimestamp=<ms>&RetrievalMode=Streamed&is_SPQ_broadcaster=false`
+   (plain, not encrypted). `playper` is the share played, 0 to 1. The web player sends one for
+   every song it leaves, even after 6 seconds. It is accepted without `playlistid`. The rest (`playqueue/*`, `now-playing`, `sod/set`, `song-claimer`) is
    the web player's remote-queue sync and can be ignored. One catch: `sod/set` is how a web client
    takes over with "play here". Whether an open web player stops or keeps going while Sonora
    streams the same account still needs a check.

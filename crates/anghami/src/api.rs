@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use music::{
     Album, AlbumDetail, Artist, ArtistProfile, CoverSize, Credit, MediaKind, MusicApi, Playlist,
-    PlaylistDetail, SavedArtist, Track, UserProfile,
+    PlaylistDetail, SavedArtist, Stream, Track, UserProfile,
 };
 use serde_json::Value;
 
@@ -133,6 +133,38 @@ impl MusicApi for AnghamiClient {
             )
             .await?;
         wire::track(&reply).with_context(|| format!("anghami has no song {track_id}"))
+    }
+
+    /// Counts the play on Anghami's side, as the web player does for every song it leaves,
+    /// however short.
+    async fn streamed(&self, stream: Stream) -> Result<()> {
+        let length = self.track(&stream.track_id).await?.duration.as_secs_f64();
+        let played = stream.played.as_secs_f64();
+        let share = match length > 0. {
+            true => (played / length).min(1.),
+            false => 0.,
+        };
+        let at = stream
+            .started
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .to_string();
+        let (played, share) = (played.to_string(), share.to_string());
+        self.gateway(
+            "REGISTERwebplay",
+            &[
+                ("songid", &stream.track_id),
+                ("playsecs", &played),
+                ("playper", &share),
+                ("localtimestamp", &at),
+                ("RetrievalMode", "Streamed"),
+                ("is_SPQ_broadcaster", "false"),
+            ],
+            Signed::Yes,
+        )
+        .await?;
+        Ok(())
     }
 
     async fn credits(&self, _track_id: &str) -> Result<Vec<Credit>> {

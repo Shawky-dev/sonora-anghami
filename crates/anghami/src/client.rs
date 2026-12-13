@@ -120,6 +120,11 @@ impl AnghamiClient {
         &self.inner.transport.http
     }
 
+    /// The `HQ` level songs are fetched at, which tells two kept copies of one song apart.
+    pub(crate) async fn level(&self) -> String {
+        self.inner.session.read().await.level.clone()
+    }
+
     pub(crate) async fn profile(&self) -> UserProfile {
         self.inner.session.read().await.profile.clone()
     }
