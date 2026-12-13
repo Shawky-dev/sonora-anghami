@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// but never this one, so the sign-in window waits for it alone.
 pub(crate) const PROOF: &[&str] = &["appsidsave"];
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Credentials {
     /// The session id. `authenticate` rotates it, and the newest one is stored.
     pub session: String,

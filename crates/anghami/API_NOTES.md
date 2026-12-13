@@ -229,3 +229,13 @@ The web player re-runs `authenticate` with `reauthenticate=true` every hour (`re
 
 Covers: `artwork.anghcdn.co` answers 403 to a request with no User-Agent and only serves WebP.
 
+## Lyrics
+
+`GET /lyrics?songid=…` (a REST path on the gateway, with the common query parameters) answers:
+- `sync` (bool): when true, `lyricssynced` is a list of `{line, milliseconds}`, which opens with
+  an empty line at 0 that only marks the start;
+- `lyrics` and `lyricsunsynced`: the plain text;
+- `truncated` (0 or 1) and `freebutton` ("Unlock full lyrics"): a free plan gets part of the text.
+A song without lyrics is answered with 404. `gateway.php?type=GETlyrics` answers the same text
+but without `lyricssynced`.
+

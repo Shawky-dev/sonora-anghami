@@ -19,7 +19,8 @@ The `upstream` remote is `https://github.com/sonorahq/sonora`. The fork's work l
 | `.gitignore` | `*.har`: traffic captures hold session cookies |
 | `Cargo.toml` (workspace) | `anghami = { path = "crates/anghami" }`, plus `chacha20` (`legacy` feature) and `poly1305` for the gateway cipher (members are picked up by `crates/*`) |
 | `crates/sonora/Cargo.toml` | `anghami.workspace = true` |
-| `crates/sonora/src/main.rs` | `anghami::AnghamiProvider::thumbnail_at` in `THUMBNAILS` (whose length goes from 8 to 9, the one changed upstream line), and `Arc::new(anghami::AnghamiProvider::new())` in the provider list |
+| `crates/sonora/src/main.rs` | `anghami::AnghamiProvider::thumbnail_at` in `THUMBNAILS` (whose length goes from 8 to 9, the one changed upstream line), `Arc::new(anghami::AnghamiProvider::new())` in the provider list, and `Arc::new(anghami::AnghamiLyrics::new())` in the lyrics sources |
+| `crates/state/src/settings.rs` | `"Anghami"` in `LYRICS_SOURCES` after YouTube Music (length 10 to 11), the default enabled slice `[..8]` to `[..9]` so LrcLib stays on, and the same name in the test that pins the default order. A source missing from that list is never asked |
 | `crates/sonora/src/logging.rs` | `anghami=debug` in the `DISK` filter (a changed upstream line, marked by the comment above it) |
 | `crates/views/src/shared/marks.rs` | the `Anghami` variant: slug, icon path, brand colour |
 | `crates/views/src/shared/popups/cookie.rs` | the Anghami `Guide` (Apple's whole-header steps, so no new strings), plus its `guide()` and `named()` entries |
@@ -45,6 +46,9 @@ conflicts.
 - Search (songs, albums, playlists, artists), song, album, artist and playlist pages, share links.
 - Library: liked songs, liked albums, followed artists and the account's playlists, with liking,
   following, playlist create, rename, delete and song add and remove.
+- Lyrics from Anghami for its own songs, timed line by line where Anghami has them. Existing
+  installs keep their saved list of enabled sources, so Anghami is switched on once in
+  Settings → Lyrics.
 - Playback through the shared engine: Anghami's own AAC files at the level the plan allows,
   with expired links renewed partway, played songs kept sealed in the vault (never as plain
   files), and every play reported to Anghami the way the web player reports it.

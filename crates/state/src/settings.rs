@@ -414,13 +414,15 @@ const DEFAULT_STARTUP: &str = "home";
 pub const SYSTEM_FONT: &str = "auto";
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
 /// install prefers them.
-pub const LYRICS_SOURCES: [&str; 10] = [
+// anghami-fork: 11 with Anghami, after YouTube Music
+pub const LYRICS_SOURCES: [&str; 11] = [
     LOCAL,
     "Subsonic",
     "Jellyfin",
     "Plex",
     "Spotify",
     "YouTube Music",
+    "Anghami", // anghami-fork
     "Apple Music",
     "LrcLib",
     "Kugou",
@@ -918,7 +920,8 @@ impl Default for Values {
             plex_lyrics_offered: false,
             lyrics_provider_priority: lyrics_priority(&[]),
             // Kugou and NetEase, the last two, start switched off.
-            lyrics_providers: LYRICS_SOURCES[..8]
+            // anghami-fork: ..9 with Anghami in the list
+            lyrics_providers: LYRICS_SOURCES[..9]
                 .iter()
                 .map(|name| name.to_string())
                 .collect(),
@@ -3964,6 +3967,7 @@ mod tests {
                 "Plex",
                 "Spotify",
                 "YouTube Music",
+                "Anghami", // anghami-fork
                 "Apple Music",
                 "LrcLib",
                 "Kugou",

@@ -7,6 +7,7 @@ mod auth;
 mod cipher;
 mod client;
 mod links;
+mod lyrics;
 mod playback;
 mod wire;
 
@@ -21,6 +22,7 @@ use music::{
 
 pub use auth::{Credentials, parse as cookies};
 pub use client::AnghamiClient;
+pub use lyrics::AnghamiLyrics;
 
 /// The page the sign-in window opens.
 const SIGN_IN_URL: &str = "https://play.anghami.com/login";

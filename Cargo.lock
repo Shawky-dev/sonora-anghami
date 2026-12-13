@@ -228,6 +228,7 @@ dependencies = [
  "flate2",
  "futures",
  "log",
+ "lyrics",
  "md-5 0.11.0",
  "music",
  "poly1305",

@@ -172,6 +172,7 @@ fn main() -> ExitCode {
             Arc::new(plex::PlexLyrics::new()),
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
+            Arc::new(anghami::AnghamiLyrics::new()), // anghami-fork
             Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
