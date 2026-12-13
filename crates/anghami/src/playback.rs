@@ -93,7 +93,8 @@ impl Fetch for Anghami {
         let file = Resuming::open(address).await?;
         let total = file.total();
         let body = match &self.shelf {
-            Some(shelf) => shelf.keep(id, &level, || None, file),
+            // the vault asks once the whole file arrived; Anghami has no facts to keep beside it
+            Some(shelf) => shelf.keep(id, &level, || Some(Vec::new()), file),
             None => Recording::through(file),
         };
         Stream::pulling(body, total, Plain).primed().await
