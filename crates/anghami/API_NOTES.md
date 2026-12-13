@@ -1,7 +1,8 @@
 # Anghami web API notes
 
-Written from one HAR capture of play.anghami.com (Firefox, signed in, 2026-12-13). The capture
-itself is never committed. No cookie, session or token value appears here, and the ids below are
+Written from one HAR capture of play.anghami.com (Firefox, signed in, 2026-12-13), then confirmed
+in a live signed-in browser session and a standalone script the same day. Captures are never
+committed. No cookie, session or token value appears here, and the ids below are
 public catalog ids, not account ids.
 
 ## Hosts
@@ -23,16 +24,24 @@ public catalog ids, not account ids.
 - Other cookies the player keeps: `fingerprint` (also sent as the `fingerprint` and `udid`
   parameters and the `X-Angh-UDID` header), `anlastuid` (the user id), `sss`, `ssss`, `resss`,
   `junid` and `logouttime`. Plus analytics cookies (`_ga`, `_fbp`, amplitude).
-- **The session rotates.** Each page load calls `POST /gateway.php?type=authenticate&reauthenticate=true`
-  with a ~2.3 KB `re_token` parameter (reCAPTCHA by its name, with `disableCaptcha=false` next
-  to it) and an **encrypted** body. The reply sets a new `appsidsave` and the `sss`, `ssss` and
-  `resss` cookies. Three different `sid` values appear in one two-minute capture.
+- **The session rotates, and Sonora can rotate it itself.** Each page load calls
+  `POST /gateway.php?type=authenticate&reauthenticate=true`. The web player adds a reCAPTCHA token
+  (`re_token`), but **the server doesn't require one**. A standalone script holding only `appsidsave` and
+  `fingerprint` got a full session back with `disableCaptcha=true` and no `re_token`, three times
+  in a row from the same stored `appsidsave`. So the stored cookie survives rotation.
+- The `authenticate` reply (encrypted, see below) holds:
+  - `socketsessionid`: the session id for this run, sent as `sid`, `appsid` and `X-ANGH-SESSION`;
+  - `reqkey`, `reskey`: the cipher keys for every later encrypted call;
+  - `signingkey`: for `ts_hashed`;
+  - `plantype` (`3` = paid), `audioQuality.streamOptions` (`24,64,128,196`) and `selectedStreamValue`;
+  - the profile: `fname`, `lname`, `fullname`, `picture`, `anid` (user id), `usercountry`.
 - Plain GET calls carry no special header: `sid` and `fingerprint` in the query, plus an
   `Origin`/`Referer` of `https://play.anghami.com/`.
+- **Credentials to store:** `appsidsave` *and* `fingerprint`. Both are needed, because every key
+  derivation mixes in the fingerprint.
 
-**Open question 1:** how long does a pasted `appsidsave` keep working without calling
-`authenticate` again? If it expires quickly, cookie sign-in alone won't hold a session, because
-`authenticate` needs a reCAPTCHA token and the encrypted payload.
+**Still open:** how many days a stored `appsidsave` keeps working. The probe binary will tell, and
+when it stops working Sonora asks the user to sign in again, the way Deezer does for an expired `arl`.
 
 ## Common query parameters
 
@@ -95,11 +104,7 @@ varint/length-delimited reader in `wire.rs` will do, with no new dependency.
 | Liked albums | `GET /liked-albums` | |
 | Followed artists | `GET /gateway.php?type=GETfollowArtistList`; ids only via `GETuserrelations` (`following[]`) | |
 
-**Profile:** no plain-JSON call returns the user's display name. `GETplaylists` has
-`OwnerName` and `OwnerID` on the user's own playlists, and the `anlastuid` cookie holds the user
-id. The `authenticate` reply probably carries the profile, but it is encrypted. **Open question
-3:** use `OwnerName` from the liked playlist as the profile name. It's simple, it works today, and
-I suggest it.
+**Profile:** from the `authenticate` reply: `fullname` (or `fname` + `lname`) and `picture`.
 
 ## Covers
 
@@ -109,42 +114,74 @@ I suggest it.
 
 ## Share links
 
-`https://play.anghami.com/song/<id>`, `/album/<id>`, `/artist/<id>`, `/playlist/<id>`. The album
-and artist forms appear in the capture. The song and playlist forms follow the same pattern and
-still need a check. `open.anghami.com/…` short links are Branch.io redirects; `link()` can leave
+`https://play.anghami.com/song/<id>`, `/album/<id>`, `/artist/<id>`, `/playlist/<id>`. All four
+were checked in the browser. Plain `curl` gets HTTP 406 (bot filter), which doesn't matter for
+building links. `open.anghami.com/…` short links are Branch.io redirects; `link()` can leave
 them out at first.
+
+## The encrypted gateway
+
+Used by `authenticate` (`X-ANGH-ENCPAYLOAD: 5`) and `/download`, both on `coussa.anghami.com`. The
+web player's code lives in public bundles on `cdnweb.anghami.com/web/` (the `NeoGateway` class).
+
+**Cipher:** libsodium's original `crypto_aead_chacha20poly1305` (8-byte nonce, *not* the IETF
+variant), with gzip inside.
+
+- **Request body:** `"##"` + nonce (8 random bytes) + additional data (12 random bytes) +
+  `encrypt(gzip(plain), ad, nonce, key)`. `plain` is `k=v&k=v` with **no URL encoding**. The
+  Content-Type is `application/x-www-form-urlencoded` for `/download`. `authenticate` also accepts
+  `application/octet-stream`.
+- **Reply:** JSON `{"reply": "<base64>"}`; an error comes as bare base64 with HTTP 400. Decode it,
+  skip past the second `#`, then read nonce (8) + ad (12) + ciphertext. Decrypt, gunzip, and you
+  have UTF-8 JSON, or plain text such as `bad request`.
+- **Headers:** `X-ANGH-SESSION: <sid>`, `X-ANGH-ENCPAYLOAD: 5`, `X-ANGH-TS: <unix seconds>`,
+  `x-angh-udid: <fingerprint, lowercase>`, plus `Origin` and `Referer`.
+- **Keys:**
+  - `authenticate`: derived locally. `n = fingerprint.lowercase()`,
+    `rounds = (sum of n's char codes) % 7` for the request (`% 13` for the reply),
+    `s = "-Jlfi6:CFND;bpKs;svX]dj@"`, then `rounds + 1` times `s = md5_hex(s + n + ts_seconds)`.
+    The 32-character hex string, as bytes, is the key. `ts` is the same value as `X-ANGH-TS`.
+  - every later call: `reqkey` for the request and `reskey` for the reply, used as raw string bytes.
+- **`ts_hashed`** = `md5_hex(ts_ms + base64(User-Agent) + signingkey)`. The User-Agent must be
+  the one the client sends.
 
 ## Playback: audio delivery
 
-This is the one blocking finding.
+**Solved: one plain progressive AAC file per quality, no DRM and no encryption of the audio.**
 
-1. **Stream URL call is encrypted.** Each play makes
-   `POST https://coussa.anghami.com/download?fileid=<song id>&HQ=<quality>&ts=<ms>&ts_hashed=<hash>&ae_v=…&ae_w=…&ae_p=…&ae_r=load&…`
-   with headers `X-Angh-Session`, `X-Angh-UDID`, `X-Angh-TS` and **`X-Angh-EncPayload: 5`**.
-   The form body is binary ciphertext, and the reply is ciphertext too: a 1.5 KB non-JSON body,
-   even though it's labelled `application/json`. `authenticate` uses the same scheme (`EncPayload: 3`).
-   - `ts_hashed` is a signature over the timestamp.
-   - `ae_v`, `ae_w` and `ae_p` look like the versions and id of the client's "audio engine".
-2. **The audio fetch itself is missing from the HAR.** No audio, HLS, DASH or CDN request shows
-   up, even though four songs played. Most likely a Web Worker or the Angular service worker
-   (`ngsw`) fetched it, and Firefox leaves those out of the export.
-3. **Hints at the format:** songs list `bitrates` (`64`, or `24,128,256`, i.e. kbps), and `size`
-   matches one file at that bitrate (1.70 MB for 208 s at 64 kbps). So it's most likely one
-   progressive file per quality (AAC or MP3), not HLS. Whether the file itself is encrypted is
-   still unknown.
-4. Around playback the player also calls `playqueue/create|modify|fetch`, `now-playing`,
-   `song-claimer` and `REGISTERwebplay` (play reporting, with `playsecs`). Sonora only needs
-   `REGISTERwebplay`, so plays count. The rest is remote-queue sync.
+1. `POST /download`, encrypted with `reqkey`/`reskey`.
+   - Body, in this order: `HQ, fileid, output=jsonhp, retry=0, abortControllerKey=<fileid>,
+     ae_v, ae_w, ae_p, ae_r=load, abortSignal=[object AbortSignal], ts=<ms>, ts_hashed`.
+   - The query repeats these plus `language, appsid, web2, lang, userlanguageprod, ngsw-bypass,
+     fingerprint, sid`.
+   - The `ae_*` fields are telemetry: engine version `1.4.282`, app version, a random 8-character
+     page id, and the reason (`load`/`preload`).
+   - `HQ` is `audioQuality.selectedStreamValue` (`196`) on a paid plan (`plantype == 3`) and `64`
+     otherwise. That is how the web player decides, so the provider keeps the subscription rule.
+2. The reply holds `location`:
+   `https://faudio.anghcdn.co/mp43/<kbps>/<…>_ISRC_<isrc>_MD5_<md5>.m4a?token=<~230 chars>`.
+   It also holds a full `song` object (same fields as the song JSON above, plus `location`).
+   `HQ=196` gave the `mp43/256/` path.
+3. That URL plays **without cookies**: HTTP 206 on `Range`, `audio/mp4`, a fast-start `mp42` file
+   (`moov` before `mdat`) with a plain `mp4a`/`esds` AAC track. No `enca`, `sinf`, `tenc` or
+   `pssh`. Symphonia's `isomp4` and `aac` decoders, already in `sound`, play it.
+4. The token looks time-limited. When the CDN refuses it, call `/download` again, the way Deezer
+   re-fetches an expired media URL.
+5. Play reporting: `GET /gateway.php?type=REGISTERwebplay&songid=…&playlistid=…&playsecs=…&playper=…&RetrievalMode=Streamed`
+   (plain, not encrypted). The rest (`playqueue/*`, `now-playing`, `sod/set`, `song-claimer`) is
+   the web player's remote-queue sync and can be ignored. One catch: `sod/set` is how a web client
+   takes over with "play here". Whether an open web player stops or keeps going while Sonora
+   streams the same account still needs a check.
 
-So playback needs one of these:
+### Implementation notes
 
-- **(a) Reproduce the `/download` encryption.** That means reading the public web player bundle
-  (`play.anghami.com/main.*.js`) to learn the `EncPayload` cipher and the `ts_hashed`
-  signature. It's the same kind of work as Deezer's Blowfish key in `crates/deezer/src/decrypt.rs`:
-  it reproduces what the official client does for a signed-in, entitled account. It's also the
-  most fragile part: Anghami can change the cipher in any web release.
-- **(b) Wait for the official SDK** (`POST /v1/streaming/music`, HLS/DASH plus DRM through
-  `music::drm`).
-
-**Open question 4 (needs you):** a second capture focused only on playback. Play one song in
-**Chrome** (its Network panel also lists worker and service-worker requests). That shows the audio host, container and whether the bytes are encrypted.
+- **Dependencies.** `md-5`, `flate2` and `base64` are already workspace dependencies. The
+  original-variant ChaCha20-Poly1305 has none:
+  - `chacha20` (already in `Cargo.lock` through `rand`) has `ChaCha20Legacy`;
+  - `poly1305` would be new.
+  The construction is small: the Poly1305 key is keystream block 0, the cipher starts at block 1,
+  and the MAC runs over `ad ‖ le64(len ad) ‖ ct ‖ le64(len ct)` with no padding. Pin it with a
+  test vector from libsodium. This is the one new workspace dependency the provider needs.
+- **Fragility.** The salt, the derivation and the `ae_v` version all live in the web player's
+  JavaScript. Anghami can change them in any web release, and then playback and sign-in refresh
+  break until the fork is updated. Catalog GETs keep working without the cipher.
