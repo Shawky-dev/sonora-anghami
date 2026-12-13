@@ -15,8 +15,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::{
-    Features, InputSource, MusicProvider, PromptSink, ProviderSession, Shape, SignIn, SignInPrompt,
-    WebSignIn,
+    Features, InputSource, MusicProvider, PlaybackFactory, PromptSink, ProviderSession, Shape,
+    SignIn, SignInPrompt, WebSignIn,
 };
 
 pub use auth::{Credentials, parse as cookies};
@@ -95,6 +95,14 @@ impl MusicProvider for AnghamiProvider {
 
     fn slug(&self) -> &'static str {
         "anghami"
+    }
+
+    /// Downloads play from the vault with the stored cookies alone, so they play offline.
+    fn offline_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
+        let client = AnghamiClient::offline(&auth::load()?)
+            .inspect_err(|error| log::warn!("anghami: cannot build an offline client: {error:#}"))
+            .ok()?;
+        Some(playback::factory(client))
     }
 
     fn link(&self, link: &str) -> Option<music::link::Linked> {

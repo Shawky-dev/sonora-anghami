@@ -93,21 +93,34 @@ struct Sealed<'a> {
 impl AnghamiClient {
     /// Opens a session from stored or freshly captured cookies.
     pub async fn connect(credentials: &Credentials) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(AGENT)
-            .build()
-            .context("cannot build the anghami http client")?;
-        let transport = Transport {
-            http,
-            fingerprint: credentials.fingerprint.clone(),
-        };
+        let transport = Transport::new(credentials)?;
         let session = transport.authenticate(&credentials.session).await?;
-        Ok(Self {
+        Ok(Self::with(transport, session))
+    }
+
+    /// A client from the stored cookies alone, without signing in, for playing downloads with
+    /// no network. It has no keys, so any call to Anghami fails until a renewal, an hour on,
+    /// signs it in for real.
+    pub(crate) fn offline(credentials: &Credentials) -> Result<Self> {
+        let session = Session {
+            sid: credentials.session.clone(),
+            request_key: String::new(),
+            reply_key: String::new(),
+            signing_key: String::new(),
+            level: String::new(),
+            profile: UserProfile::default(),
+            signed: Instant::now(),
+        };
+        Ok(Self::with(Transport::new(credentials)?, session))
+    }
+
+    fn with(transport: Transport, session: Session) -> Self {
+        Self {
             inner: Arc::new(Inner {
                 transport,
                 session: RwLock::new(session),
             }),
-        })
+        }
     }
 
     /// What to store so the next launch signs in again: the newest session id and the
@@ -300,6 +313,17 @@ impl AnghamiClient {
 }
 
 impl Transport {
+    fn new(credentials: &Credentials) -> Result<Self> {
+        let http = reqwest::Client::builder()
+            .user_agent(AGENT)
+            .build()
+            .context("cannot build the anghami http client")?;
+        Ok(Self {
+            http,
+            fingerprint: credentials.fingerprint.clone(),
+        })
+    }
+
     /// Trades a session id for a fresh one and the keys of this run. The web player adds a
     /// reCAPTCHA token here, which the gateway does not require.
     async fn authenticate(&self, sid: &str) -> Result<Session> {
