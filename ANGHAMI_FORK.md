@@ -24,7 +24,7 @@ The `upstream` remote is `https://github.com/sonorahq/sonora`. The fork's work l
 | `crates/views/src/shared/marks.rs` | the `Anghami` variant: slug, icon path, brand colour |
 | `crates/views/src/shared/popups/cookie.rs` | the Anghami `Guide` (Apple's whole-header steps, so no new strings), plus its `guide()` and `named()` entries |
 | `crates/state/src/remote/mod.rs` | a `sonora` User-Agent on the cover download for the system media widget (MPRIS): Anghami's image CDN answers a request with no agent with 403, so the widget, and bars that read `mpris:artUrl`, got no cover. Worth sending upstream |
-| `assets/icons/common/anghami.svg` | an original letter mark, not Anghami's logo |
+| `assets/icons/common/anghami.svg` | Anghami's own mark, from the web player's `anghami-logo-white-notext.svg`, drawn tinted like the other providers' marks (Simple Icons has no Anghami icon) |
 
 Not touched, though the original plan listed them:
 
