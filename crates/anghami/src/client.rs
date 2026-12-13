@@ -133,29 +133,49 @@ impl AnghamiClient {
     ) -> Result<Value> {
         let mut all = vec![("type", kind), ("angh_type", kind)];
         all.extend_from_slice(params);
-        self.get("gateway.php", &all, signed)
+        self.call("gateway.php", &all, None, signed)
             .await
             .with_context(|| format!("anghami's {kind} failed"))
     }
 
     /// A plain call to one of the gateway's REST paths, such as search.
     pub(crate) async fn rest(&self, path: &str, params: &[(&str, &str)]) -> Result<Value> {
-        self.get(path, params, Signed::Yes)
+        self.call(path, params, None, Signed::Yes)
             .await
             .with_context(|| format!("anghami's {path} failed"))
     }
 
-    async fn get(&self, path: &str, params: &[(&str, &str)], signed: Signed) -> Result<Value> {
+    /// A plain `gateway.php?type=kind` POST with a form body, as the library writes go.
+    pub(crate) async fn gateway_post(&self, kind: &str, form: &[(&str, &str)]) -> Result<Value> {
+        self.call(
+            "gateway.php",
+            &[("angh_type", kind)],
+            Some(form),
+            Signed::Yes,
+        )
+        .await
+        .with_context(|| format!("anghami's {kind} failed"))
+    }
+
+    /// One plain call: a GET, or a POST when it carries a form.
+    async fn call(
+        &self,
+        path: &str,
+        params: &[(&str, &str)],
+        form: Option<&[(&str, &str)]>,
+        signed: Signed,
+    ) -> Result<Value> {
         let sid = match signed {
             Signed::Yes => self.inner.session.read().await.sid.clone(),
             Signed::No => String::new(),
         };
         let fingerprint = &self.inner.transport.fingerprint;
-        let reply: Value = self
-            .inner
-            .transport
-            .http
-            .get(format!("{GATEWAY}/{path}"))
+        let http = &self.inner.transport.http;
+        let request = match form {
+            Some(form) => http.post(format!("{GATEWAY}/{path}")).form(form),
+            None => http.get(format!("{GATEWAY}/{path}")),
+        };
+        let reply: Value = request
             .query(&[
                 ("lang", "en"),
                 ("language", "en"),

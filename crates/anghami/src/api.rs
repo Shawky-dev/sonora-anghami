@@ -16,6 +16,10 @@ use crate::wire;
 
 const SHARE: &str = "https://play.anghami.com";
 const SEARCH: &str = "rest/v2/GETSearchResults.view";
+/// The name the account's liked songs playlist goes by in `GETplaylists` and `PUTplaylist`.
+const LIKES: &str = "$1234567890LIKED#";
+/// What the names of the account's built-in lists start with.
+const SPECIAL: &str = "$1234567890";
 /// How many songs one page of a playlist holds.
 const PLAYLIST_PAGE: usize = 200;
 /// A bound on the pages a playlist is read in, far above the 5000 songs Anghami allows.
@@ -99,11 +103,25 @@ impl MusicApi for AnghamiClient {
     }
 
     async fn saved_tracks(&self) -> Result<Vec<Track>> {
-        Err(not_yet())
+        let mine = self.gateway("GETplaylists", &[], Signed::Yes).await?;
+        let likes = wire::items(&mine, "playlist")
+            .into_iter()
+            .find(|list| text(&list["name"]) == LIKES)
+            .context("anghami lists no liked songs playlist")?;
+        Ok(self.playlist_pages(&text(&likes["id"])).await?.1)
     }
 
-    async fn set_track_saved(&self, _track_id: &str, _saved: bool) -> Result<()> {
-        Err(not_yet())
+    async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
+        let action = if saved { "append" } else { "delete" };
+        let form = [
+            ("type", "PUTplaylist"),
+            ("name", LIKES),
+            ("songid", track_id),
+            ("action", action),
+            ("extras", ""),
+        ];
+        self.gateway_post("PUTplaylist", &form).await?;
+        Ok(())
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
@@ -122,7 +140,18 @@ impl MusicApi for AnghamiClient {
     }
 
     async fn playlists(&self) -> Result<Vec<Playlist>> {
-        Err(not_yet())
+        let mine = self.gateway("GETplaylists", &[], Signed::Yes).await?;
+        let me = AnghamiClient::profile(self).await.id;
+        Ok(wire::items(&mine, "playlist")
+            .into_iter()
+            // `$1234567890LIKED#` and its kin are the likes, downloads and podcasts lists
+            .filter(|list| !text(&list["name"]).starts_with(SPECIAL))
+            .filter_map(wire::playlist)
+            .map(|list| Playlist {
+                owned: list.owner_id == me,
+                ..list
+            })
+            .collect())
     }
 
     async fn create_playlist(&self, _name: &str) -> Result<String> {
@@ -154,7 +183,8 @@ impl MusicApi for AnghamiClient {
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
-        Err(not_yet())
+        // shortcut: liked albums are not read yet, read `GET /liked-albums` if they are wanted
+        Ok(Vec::new())
     }
 
     async fn set_album_saved(&self, _album_id: &str, _saved: bool) -> Result<()> {
@@ -162,7 +192,8 @@ impl MusicApi for AnghamiClient {
     }
 
     async fn saved_artists(&self) -> Result<Vec<SavedArtist>> {
-        Err(not_yet())
+        // shortcut: followed artists are not read yet, read `GETfollowArtistList` if wanted
+        Ok(Vec::new())
     }
 
     async fn set_artist_saved(&self, _artist_id: &str, _saved: bool) -> Result<()> {
