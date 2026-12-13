@@ -17,15 +17,22 @@ The `upstream` remote is `https://github.com/sonorahq/sonora`. The fork's work l
 | File | What the fork adds |
 |---|---|
 | `.gitignore` | `*.har`: traffic captures hold session cookies |
-| `Cargo.toml` (workspace) | `anghami = { path = "crates/anghami" }` in `[workspace.dependencies]` (members are picked up by `crates/*`) |
+| `Cargo.toml` (workspace) | `anghami = { path = "crates/anghami" }`, plus `chacha20` (`legacy` feature) and `poly1305` for the gateway cipher (members are picked up by `crates/*`) |
 | `crates/sonora/Cargo.toml` | `anghami.workspace = true` |
-| `crates/sonora/src/main.rs` | `anghami::AnghamiProvider::thumbnail_at` in the thumbnail list, `Arc::new(anghami::AnghamiProvider::new())` in the provider list |
-| `crates/sonora/src/logging.rs` | `anghami=debug` in the `DISK` filter |
-| `crates/music/src/credentials.rs` | `("anghami", &[FILE])` |
+| `crates/sonora/src/main.rs` | `anghami::AnghamiProvider::thumbnail_at` in `THUMBNAILS` (whose length goes from 8 to 9, the one changed upstream line), and `Arc::new(anghami::AnghamiProvider::new())` in the provider list |
+| `crates/sonora/src/logging.rs` | `anghami=debug` in the `DISK` filter (a changed upstream line, marked by the comment above it) |
 | `crates/views/src/shared/marks.rs` | the `Anghami` variant: slug, icon path, brand colour |
-| `crates/views/src/shared/popups/cookie.rs` | the Anghami `Guide`, plus its `guide()` and `named()` entries |
-| `assets/icons/common/anghami.svg` | an original monochrome mark (not Anghami's logo) |
-| `assets/i18n/en-US/*.ftl` | only the keys the Anghami UI needs |
+| `crates/views/src/shared/popups/cookie.rs` | the Anghami `Guide` (Apple's whole-header steps, so no new strings), plus its `guide()` and `named()` entries |
+| `assets/icons/common/anghami.svg` | an original letter mark, not Anghami's logo |
+
+Not touched, though the original plan listed them:
+
+- `crates/music/src/credentials.rs`: its list only moves files providers kept in the cache folder
+  before; Anghami never did, and `credentials::dir("anghami")` works without an entry.
+- `assets/i18n/*.ftl`: the cookie guide reuses existing parameterised strings.
+
+When a merge brings a new list or match that names every provider (grep for `deezer` in
+`crates/sonora` and `crates/views`), add Anghami there too.
 
 Everything else, `ANGHAMI_FORK.md` and `crates/anghami/` included, is fork-only and never
 conflicts.

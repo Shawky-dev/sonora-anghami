@@ -15,6 +15,7 @@ shannon = "0.2"
 tokio-util = { version = "0.7", features = ["codec"] }
 aes = "0.9"
 ctr = "0.10"
+anghami = { path = "crates/anghami" } # anghami-fork
 apple = { path = "crates/apple" }
 artwork = { path = "crates/artwork" }
 cli = { path = "crates/cli" }
@@ -55,6 +56,8 @@ base64 = "0.23"
 blowfish = "0.10"
 bytes = "1"
 cbc = "0.2"
+chacha20 = { version = "0.10", features = ["legacy"] } # anghami-fork
+poly1305 = "0.9" # anghami-fork
 cc = "1"
 clap = { version = "4", default-features = false, features = [
     "std",

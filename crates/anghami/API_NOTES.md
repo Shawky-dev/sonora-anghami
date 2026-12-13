@@ -165,8 +165,11 @@ variant), with gzip inside.
 3. That URL plays **without cookies**: HTTP 206 on `Range`, `audio/mp4`, a fast-start `mp42` file
    (`moov` before `mdat`) with a plain `mp4a`/`esds` AAC track. No `enca`, `sinf`, `tenc` or
    `pssh`. Symphonia's `isomp4` and `aac` decoders, already in `sound`, play it.
-4. The token looks time-limited. When the CDN refuses it, call `/download` again, the way Deezer
-   re-fetches an expired media URL.
+4. The token is `<expiry unix seconds>_<signature>_<base64 client IP>_<base64 User-Agent>_<user id>_<song id>`.
+   The CDN checks both: a fetch with any other User-Agent than the one `/download` went out
+   with gets **HTTP 403**. So the audio is fetched through the same HTTP client (one `AGENT`
+   constant). The expiry was about 2.5 hours ahead. When the CDN refuses the token, call
+   `/download` again, the way Deezer re-fetches an expired media URL.
 5. Play reporting: `GET /gateway.php?type=REGISTERwebplay&songid=…&playlistid=…&playsecs=…&playper=…&RetrievalMode=Streamed`
    (plain, not encrypted). The rest (`playqueue/*`, `now-playing`, `sod/set`, `song-claimer`) is
    the web player's remote-queue sync and can be ignored. One catch: `sod/set` is how a web client

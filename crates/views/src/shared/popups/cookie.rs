@@ -60,12 +60,27 @@ const DEEZER: Guide = Guide {
     note: "login-cookie-named-note",
 };
 
+// anghami-fork: Anghami needs two cookies, so it takes Apple's whole-header flow.
+const ANGHAMI: Guide = Guide {
+    url: "https://play.anghami.com",
+    title: "login-cookie-header-title",
+    hint: "login-cookie-hint",
+    steps: [
+        "login-cookie-named-step-1",
+        "login-cookie-step-2",
+        "login-cookie-apple-step-3",
+        "login-cookie-step-4",
+    ],
+    note: "login-cookie-apple-note",
+};
+
 /// The guide for a provider slug. YouTube's is the fallback: pasting a whole request header
 /// needs no cookie name, so its wording fits any header paste.
 fn guide(slug: &str) -> &'static Guide {
     match slug {
         "apple" => &APPLE,
         "deezer" => &DEEZER,
+        "anghami" => &ANGHAMI, // anghami-fork
         _ => &YOUTUBE,
     }
 }
@@ -75,6 +90,7 @@ fn guide(slug: &str) -> &'static Guide {
 fn named(slug: &str) -> Option<(&'static str, &'static str)> {
     match slug {
         "deezer" => Some(("www.deezer.com", "arl")),
+        "anghami" => Some(("play.anghami.com", "appsidsave")), // anghami-fork
         "apple" => Some(("music.apple.com", "media-user-token")),
         _ => None,
     }
