@@ -10,3 +10,6 @@ __pycache__/
 /packaging/flatpak/*.flatpak
 /packaging/flatpak/flatpak
 /.flatpak-builder
+
+# anghami-fork: traffic captures hold session cookies, never commit them
+*.har
