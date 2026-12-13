@@ -1,14 +1,21 @@
 //! Read-only check of the Anghami gateway with a real account: sign-in, the profile, the
-//! catalog calls, a stream url, and the first bytes of the audio, which must open with an MP4
-//! `ftyp` box. It prints the
+//! catalog calls, a stream url, and one second of audio decoded after a seek to 60 seconds,
+//! the way playback decodes it. It prints the
 //! stream's host and path only, never the token that unlocks it.
 //!
 //! Run with `ANGHAMI_COOKIES='<Cookie header from play.anghami.com>' cargo run --example
 //! anghami-probe --package anghami`. Set `ANGHAMI_SONG=<id>` to try another song.
 
+use std::time::Duration;
+
 use anghami::{AnghamiClient, cookies};
 use anyhow::{Context as _, Result, bail};
 use music::MusicApi as _;
+use music::vault::Recording;
+use rodio::Source as _;
+use sound::aac::Aac;
+use sound::decode::Media;
+use sound::stream::{Plain, Stream};
 
 /// A song from Anghami's public catalog.
 const SONG: &str = "1269651946";
@@ -89,21 +96,44 @@ async fn main() -> Result<()> {
     println!("stream: {place}");
 
     // `without_url` keeps the token out of any error this prints
-    let head = client
+    let response = client
         .http()
         .get(&url)
-        .header("Range", "bytes=0-31")
         .send()
         .await
-        .map_err(reqwest::Error::without_url)?
-        .error_for_status()
-        .map_err(reqwest::Error::without_url)?
-        .bytes()
-        .await
+        .and_then(reqwest::Response::error_for_status)
         .map_err(reqwest::Error::without_url)?;
-    match head.get(4..8) {
-        Some(b"ftyp") => println!("head: mp4 ({})", String::from_utf8_lossy(&head[8..12])),
-        other => bail!("unexpected stream head: {other:02x?}"),
+    let total = response.content_length();
+    let stream = Stream::pulling(Recording::through(response), total, Plain)
+        .primed()
+        .await?;
+    // decode the way playback does, on a blocking thread since the reader waits for bytes
+    let (rate, channels, length, heard) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut builder = rodio::Decoder::builder()
+            .with_symphonia_decoder::<Aac>()
+            .with_data(Media::new(stream.reader()))
+            .with_seekable(true);
+        if let Some(total) = total {
+            builder = builder.with_byte_len(total);
+        }
+        let mut decoder = builder.build()?;
+        decoder.try_seek(Duration::from_secs(60))?;
+        let (rate, channels) = (decoder.sample_rate(), decoder.channels());
+        let length = decoder.total_duration();
+        let wanted = rate.get() as usize * channels.get() as usize;
+        let heard = decoder
+            .by_ref()
+            .take(wanted)
+            .filter(|sample| *sample != 0.)
+            .count();
+        Ok((rate, channels, length, heard))
+    })
+    .await??;
+    println!(
+        "decoded: {rate} Hz, {channels} channels, {length:?} long, {heard} non-silent samples in 1s after a seek to 60s"
+    );
+    if heard == 0 {
+        bail!("the decoded audio is silent");
     }
     Ok(())
 }

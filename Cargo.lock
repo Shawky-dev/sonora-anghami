@@ -232,6 +232,7 @@ dependencies = [
  "music",
  "poly1305",
  "reqwest 0.13.5",
+ "rodio",
  "rustls",
  "serde",
  "serde_json",
