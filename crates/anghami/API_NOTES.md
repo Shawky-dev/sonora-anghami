@@ -69,30 +69,42 @@ as a string, `"208.00"`), `coverArt`, `ArtistArt`, `genre`, `explicit` (`"0"`/`"
 `bitrates` (`"64"` or `"24,128,256"`), `bitrate`, `size` (bytes at that bitrate), `releasedate`,
 `lyrics`, `plays`, `likes`.
 
-### Song protobuf (`songbuffers`)
+### Playlist pages: classic mode, not the protobuf
 
-Playlists send their songs as base64 protobuf. Unnamed schema; this is from `protoc --decode_raw`:
+With `buffered=1` (what the web player sends) a playlist's songs come as base64 protobuf in
+`songbuffers`. **Leave `buffered` out** and the reply is `responsemode: classic`, with the songs as
+plain song JSON in `sections[type=song].data`. The provider uses classic mode and needs no
+protobuf reader.
 
-```
-message Buffer { repeated Entry entry = 2; }
-message Entry  { string id = 1; Song song = 2; }
-message Song {
-  string id = 1;  string title = 2;  string album = 3;  string album_id = 4;
-  string artist = 5;  string artist_id = 6;  int32 track = 7;  string year = 8;
-  float duration = 9;   // seconds
-  string cover_art = 10;  string genre = 12;  string album_art = 13;
-  repeated string keywords = 14;  string bitrates = 16;  string hexcolor = 21;
-}
-```
+**Pagination:** classic mode returns 200 songs a page. Add `page=1`, `page=2`, … and stop at the
+first page with fewer than 200. A 515-song playlist came back as 200 + 200 + 115, all distinct.
+`songorder` is cut to the page too.
 
-`songorder` can hold `local:<n>` ids for files uploaded from a computer. Skip those.
+`songorder` can hold `local:<n>` ids for files uploaded from a computer. Those have no catalog
+entry and are skipped.
 
-**Pagination:** a playlist returns every id in `songorder` and its songs split across one or more
-`songbuffers` entries (one for 14 songs, seven for 584). It looks like one call returns
-everything. **Open question 2:** whether very large playlists need a second page.
+### Search quirks
 
-The protobuf has no dependency in the workspace. The fields are flat, so a ~60-line hand-written
-varint/length-delimited reader in `wire.rs` will do, with no new dependency.
+- `filter_type=artist` (even though `filters[]` lists it) answers **0 results**, and
+  `filter_type=artists` falls back to songs. Artists come from `filter_type=top`, which mixes
+  songs, albums and artists told apart by `generictype`.
+- `filter_type=playlist` can answer with popular playlists that don't match the query well.
+
+### Single song: `GETsongdata` only without a session
+
+`GET /gateway.php?type=GETsongdata&songid=<id>&extras=` answers the song JSON at the top level.
+**With `sid` filled in it fails with error code 90**; with `sid` and `appsid` empty it answers. The
+browser sends it without a readable session too. `GETsong&songId=` behaves the same way.
+
+### Artist pages
+
+`GETartistprofile&artistId=…&page=N`:
+- page 0: `trending` (20 songs), `albums_new` (albums);
+- page 1: `singles_new` (singles and EPs), `live_albums`, `appears_in_albums`, `playlists`,
+  `similarartists`, and a `bio` section whose biography is in its `text` field.
+Each section with `moreData: 1` has more behind it; the provider reads the first page of each.
+
+`album_release_type`: `2` single, `3` EP, `4` and others album (from a handful of samples).
 
 ## Library
 

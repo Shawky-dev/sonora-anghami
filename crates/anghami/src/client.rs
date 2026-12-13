@@ -63,6 +63,14 @@ struct Session {
     profile: UserProfile,
 }
 
+/// Whether a plain call carries the session. `GETsongdata` refuses a signed call (error 90) and
+/// answers an anonymous one, so it goes without.
+#[derive(Clone, Copy)]
+pub(crate) enum Signed {
+    Yes,
+    No,
+}
+
 /// A sealed call: where it goes, what it carries, and the keys either way.
 struct Sealed<'a> {
     path: &'a str,
@@ -114,6 +122,63 @@ impl AnghamiClient {
 
     pub(crate) async fn profile(&self) -> UserProfile {
         self.inner.session.read().await.profile.clone()
+    }
+
+    /// A plain `gateway.php?type=kind` call.
+    pub(crate) async fn gateway(
+        &self,
+        kind: &str,
+        params: &[(&str, &str)],
+        signed: Signed,
+    ) -> Result<Value> {
+        let mut all = vec![("type", kind), ("angh_type", kind)];
+        all.extend_from_slice(params);
+        self.get("gateway.php", &all, signed)
+            .await
+            .with_context(|| format!("anghami's {kind} failed"))
+    }
+
+    /// A plain call to one of the gateway's REST paths, such as search.
+    pub(crate) async fn rest(&self, path: &str, params: &[(&str, &str)]) -> Result<Value> {
+        self.get(path, params, Signed::Yes)
+            .await
+            .with_context(|| format!("anghami's {path} failed"))
+    }
+
+    async fn get(&self, path: &str, params: &[(&str, &str)], signed: Signed) -> Result<Value> {
+        let sid = match signed {
+            Signed::Yes => self.inner.session.read().await.sid.clone(),
+            Signed::No => String::new(),
+        };
+        let fingerprint = &self.inner.transport.fingerprint;
+        let reply: Value = self
+            .inner
+            .transport
+            .http
+            .get(format!("{GATEWAY}/{path}"))
+            .query(&[
+                ("lang", "en"),
+                ("language", "en"),
+                ("userlanguageprod", "en"),
+                ("output", "jsonhp"),
+                ("web2", "true"),
+                ("sid", sid.as_str()),
+                ("appsid", sid.as_str()),
+                ("fingerprint", fingerprint.as_str()),
+            ])
+            .query(params)
+            .header("Origin", ORIGIN)
+            .header("Referer", format!("{ORIGIN}/"))
+            .send()
+            .await
+            .map_err(reqwest::Error::without_url)?
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)?
+            .json()
+            .await
+            .map_err(reqwest::Error::without_url)?;
+        refused(&reply)?;
+        Ok(reply)
     }
 
     /// The url of one song's audio at the level the plan allows: a whole AAC file in MP4 on

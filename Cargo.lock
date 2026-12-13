@@ -226,6 +226,7 @@ dependencies = [
  "engine",
  "fastrand",
  "flate2",
+ "futures",
  "log",
  "md-5 0.11.0",
  "music",

@@ -2,19 +2,39 @@
 
 use std::collections::HashMap;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use futures::StreamExt as _;
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, Credit, MediaKind, MusicApi, Playlist,
+    Album, AlbumDetail, Artist, ArtistProfile, CoverSize, Credit, MediaKind, MusicApi, Playlist,
     PlaylistDetail, SavedArtist, Track, UserProfile,
 };
+use serde_json::Value;
 
-use crate::client::AnghamiClient;
+use crate::client::{AnghamiClient, Signed, text};
+use crate::wire;
 
 const SHARE: &str = "https://play.anghami.com";
+const SEARCH: &str = "rest/v2/GETSearchResults.view";
+/// How many songs one page of a playlist holds.
+const PLAYLIST_PAGE: usize = 200;
+/// A bound on the pages a playlist is read in, far above the 5000 songs Anghami allows.
+const MOST_PAGES: usize = 40;
+/// The artist page sections that are the artist's own releases, newest kinds first.
+const RELEASES: &[&str] = &["albums_new", "singles_new", "live_albums"];
+/// How many artist pages `artist_images` reads at once.
+const AT_ONCE: usize = 4;
 
 #[async_trait]
 impl MusicApi for AnghamiClient {
+    fn cover_at(&self, cover: &str, size: CoverSize) -> Option<String> {
+        let edge = match size {
+            CoverSize::Large => wire::LARGE,
+            CoverSize::Full => wire::LARGEST,
+        };
+        wire::thumbnail_at(cover, edge)
+    }
+
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String> {
         if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
@@ -32,16 +52,50 @@ impl MusicApi for AnghamiClient {
         Ok(AnghamiClient::profile(self).await)
     }
 
-    async fn artist(&self, _artist_id: &str) -> Result<Artist> {
-        Err(not_yet())
+    async fn artist(&self, artist_id: &str) -> Result<Artist> {
+        let (first, second) = self.artist_pages(artist_id).await?;
+        let cover = text(&first["ArtistArt"]);
+        let mut albums: Vec<Album> = [&first, &second]
+            .into_iter()
+            .flat_map(|page| wire::grouped(page, RELEASES))
+            .filter_map(wire::album)
+            .collect();
+        albums.sort_by_key(|album| std::cmp::Reverse(album.release_date));
+        Ok(Artist {
+            name: text(&first["name"]),
+            cover_large: wire::cover_at(&cover, wire::LARGE),
+            biography: wire::section_text(&second, "bio"),
+            followers: text(&first["numFollowers"]).parse().ok(),
+            top_tracks: wire::grouped(&first, &["trending"])
+                .into_iter()
+                .filter_map(wire::track)
+                .collect(),
+            albums,
+            ..Artist::default()
+        })
     }
 
-    async fn artist_profile(&self, _artist_id: &str) -> Result<ArtistProfile> {
-        Err(not_yet())
+    async fn artist_profile(&self, artist_id: &str) -> Result<ArtistProfile> {
+        let page = self.artist_page(artist_id, "1").await?;
+        Ok(ArtistProfile {
+            name: text(&page["name"]),
+            cover_large: wire::cover_at(&text(&page["ArtistArt"]), wire::LARGE),
+            biography: wire::section_text(&page, "bio"),
+        })
     }
 
-    async fn artist_images(&self, _ids: Vec<String>) -> Result<HashMap<String, String>> {
-        Ok(HashMap::new())
+    async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>> {
+        let found = futures::stream::iter(ids)
+            .map(|id| async move {
+                let page = self.artist_page(&id, "1").await.ok()?;
+                let cover = wire::cover_at(&text(&page["ArtistArt"]), wire::LARGE)?;
+                Some((id, cover))
+            })
+            .buffer_unordered(AT_ONCE)
+            .filter_map(|found| async move { found })
+            .collect()
+            .await;
+        Ok(found)
     }
 
     async fn saved_tracks(&self) -> Result<Vec<Track>> {
@@ -52,8 +106,15 @@ impl MusicApi for AnghamiClient {
         Err(not_yet())
     }
 
-    async fn track(&self, _track_id: &str) -> Result<Track> {
-        Err(not_yet())
+    async fn track(&self, track_id: &str) -> Result<Track> {
+        let reply = self
+            .gateway(
+                "GETsongdata",
+                &[("songid", track_id), ("extras", "")],
+                Signed::No,
+            )
+            .await?;
+        wire::track(&reply).with_context(|| format!("anghami has no song {track_id}"))
     }
 
     async fn credits(&self, _track_id: &str) -> Result<Vec<Credit>> {
@@ -108,28 +169,137 @@ impl MusicApi for AnghamiClient {
         Err(not_yet())
     }
 
-    async fn album(&self, _album_id: &str) -> Result<AlbumDetail> {
-        Err(not_yet())
+    async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
+        let reply = self
+            .gateway("GETalbumdata", &[("albumId", album_id)], Signed::Yes)
+            .await?;
+        let album =
+            wire::album(&reply).with_context(|| format!("anghami has no album {album_id}"))?;
+        let tracks = wire::items(&reply, "song")
+            .into_iter()
+            .filter_map(wire::track)
+            .collect();
+        Ok(AlbumDetail {
+            album,
+            tracks,
+            release_at: None,
+        })
     }
 
-    async fn album_tracks(&self, _album_id: &str) -> Result<Vec<Track>> {
-        Err(not_yet())
+    async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
+        Ok(self.album(album_id).await?.tracks)
     }
 
-    async fn playlist(&self, _playlist_id: &str) -> Result<PlaylistDetail> {
-        Err(not_yet())
+    async fn playlist(&self, playlist_id: &str) -> Result<PlaylistDetail> {
+        let (header, tracks) = self.playlist_pages(playlist_id).await?;
+        let playlist = wire::playlist(&header)
+            .with_context(|| format!("anghami has no playlist {playlist_id}"))?;
+        Ok(PlaylistDetail {
+            playlist,
+            tracks,
+            continuation: None,
+        })
     }
 
-    async fn playlist_tracks(&self, _playlist_id: &str) -> Result<Vec<Track>> {
-        Err(not_yet())
+    async fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
+        Ok(self.playlist_pages(playlist_id).await?.1)
     }
 
     async fn playlist_covers(&self, _playlist_id: &str, _wanted: usize) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
 
-    async fn search(&self, _query: &str) -> Result<Vec<Track>> {
-        Err(not_yet())
+    async fn search(&self, query: &str) -> Result<Vec<Track>> {
+        let reply = self.search_for(query, "song").await?;
+        Ok(wire::items(&reply, "song")
+            .into_iter()
+            .filter_map(wire::track)
+            .collect())
+    }
+
+    async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
+        let reply = self.search_for(query, "album").await?;
+        Ok(wire::items(&reply, "album")
+            .into_iter()
+            .filter_map(wire::album)
+            .collect())
+    }
+
+    async fn search_playlists(&self, query: &str) -> Result<Vec<Playlist>> {
+        let reply = self.search_for(query, "playlist").await?;
+        Ok(wire::items(&reply, "playlist")
+            .into_iter()
+            .filter_map(wire::playlist)
+            .collect())
+    }
+
+    /// The `artist` filter answers nothing, so artists come from the mixed top results.
+    async fn search_artists(&self, query: &str) -> Result<Vec<SavedArtist>> {
+        let reply = self.search_for(query, "top").await?;
+        Ok(wire::items(&reply, "artist")
+            .into_iter()
+            .filter_map(wire::artist)
+            .collect())
+    }
+}
+
+impl AnghamiClient {
+    /// One page of search results of `filter` (`song`, `album`, `playlist` or `top`).
+    async fn search_for(&self, query: &str, filter: &str) -> Result<Value> {
+        self.rest(
+            SEARCH,
+            &[
+                ("query", query),
+                ("page", "0"),
+                ("filter_type", filter),
+                ("simple_results", "true"),
+            ],
+        )
+        .await
+    }
+
+    /// One page of an artist: 0 holds the top songs and albums, 1 the singles and the biography.
+    async fn artist_page(&self, artist_id: &str, page: &str) -> Result<Value> {
+        self.gateway(
+            "GETartistprofile",
+            &[("artistId", artist_id), ("page", page)],
+            Signed::Yes,
+        )
+        .await
+    }
+
+    async fn artist_pages(&self, artist_id: &str) -> Result<(Value, Value)> {
+        let (first, second) = futures::join!(
+            self.artist_page(artist_id, "0"),
+            self.artist_page(artist_id, "1")
+        );
+        Ok((first?, second.unwrap_or(Value::Null)))
+    }
+
+    /// A playlist's header and every song, read 200 at a time until a page comes up short.
+    async fn playlist_pages(&self, playlist_id: &str) -> Result<(Value, Vec<Track>)> {
+        let mut header = Value::Null;
+        let mut tracks = Vec::new();
+        for page in 0..MOST_PAGES {
+            let page = page.to_string();
+            let reply = self
+                .gateway(
+                    "GETplaylistdata",
+                    &[("playlistid", playlist_id), ("page", &page)],
+                    Signed::Yes,
+                )
+                .await?;
+            let songs = wire::items(&reply, "song");
+            let full = songs.len() >= PLAYLIST_PAGE;
+            tracks.extend(songs.into_iter().filter_map(wire::track));
+            if header.is_null() {
+                header = reply;
+            }
+            if !full {
+                break;
+            }
+        }
+        Ok((header, tracks))
     }
 }
 

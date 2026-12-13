@@ -6,6 +6,7 @@ mod api;
 mod auth;
 mod cipher;
 mod client;
+mod links;
 mod playback;
 mod wire;
 
@@ -94,6 +95,10 @@ impl MusicProvider for AnghamiProvider {
 
     fn slug(&self) -> &'static str {
         "anghami"
+    }
+
+    fn link(&self, link: &str) -> Option<music::link::Linked> {
+        links::read(link)
     }
 
     fn reach(&self) -> Option<String> {
